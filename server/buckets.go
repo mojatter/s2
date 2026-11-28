@@ -257,18 +257,7 @@ func (bs *Buckets) recordGeneration(ctx context.Context, strg s2.Storage, name s
 	return strg.Get(ctx, name)
 }
 
-// Exists reports whether a bucket directory exists under the storage
-// root. It is implemented as a single Stat against the bucket path
-// rather than a directory listing of the storage root, so it stays
-// O(1) regardless of how many buckets exist — and, more importantly,
-// regardless of how many objects each bucket holds. Every S3 request
-// runs this on the hot path through Buckets.Get.
-//
-// Note: Buckets is tied to the fs-family Storage backends (osfs,
-// memfs), which expose a real directory hierarchy. Pairing it with
-// the s3 backend would need a different implementation because S3
-// has no "directory" primitive; s3 is intended for library-style use
-// against a single bucket, not as a multi-bucket server backend.
+// Exists reports whether the bucket exists, by one Storage.Exists rather than a listing of the root; every S3 request runs it through Buckets.Get.
 func (bs *Buckets) Exists(ctx context.Context, name string) (bool, error) {
 	if !isBucketName(name) {
 		return false, nil

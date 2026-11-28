@@ -1090,6 +1090,45 @@ func TestStorageExists(ctx context.Context, strg s2.Storage) error {
 	if ok {
 		return fmt.Errorf("Exists(non-existent) = true, want false")
 	}
+
+	dirKey := "s2test-exists-dir/sub/x"
+	if err := strg.Put(ctx, s2.NewObjectBytes(dirKey, []byte("x"))); err != nil {
+		return fmt.Errorf("Put(%q) failed: %w", dirKey, err)
+	}
+	defer func() { _ = strg.Delete(ctx, dirKey) }()
+
+	testCases := []struct {
+		name string
+		want bool
+	}{
+		{"s2test-exists-dir", true},
+		{"s2test-exists-dir/sub", true},
+		{"s2test-exists-dir/", false},
+		{"s2test-exists-dir/sub/", false},
+		{"s2test-exists-di", false},
+	}
+	for _, tc := range testCases {
+		ok, err := strg.Exists(ctx, tc.name)
+		if err != nil {
+			return fmt.Errorf("Exists(%q) failed: %w", tc.name, err)
+		}
+		if ok != tc.want {
+			return fmt.Errorf("Exists(%q) = %v with %q stored, want %v", tc.name, ok, dirKey, tc.want)
+		}
+	}
+
+	if err := strg.Delete(ctx, dirKey); err != nil {
+		return fmt.Errorf("Delete(%q) failed: %w", dirKey, err)
+	}
+	for _, name := range []string{"s2test-exists-dir", "s2test-exists-dir/sub"} {
+		ok, err := strg.Exists(ctx, name)
+		if err != nil {
+			return fmt.Errorf("Exists(%q) failed: %w", name, err)
+		}
+		if ok {
+			return fmt.Errorf("Exists(%q) = true after deleting %q, want false", name, dirKey)
+		}
+	}
 	return nil
 }
 
