@@ -108,11 +108,8 @@ type Storage interface {
 	// If no object exists at name, the returned error wraps ErrNotExist.
 	// For an object List reports but the backend cannot read, it wraps errors.ErrUnsupported.
 	Get(ctx context.Context, name string) (Object, error)
-	// Exists reports whether anything is present at name. Backends that
-	// expose a directory hierarchy (osfs, memfs) treat both regular
-	// files and directories as "present"; flat key-value backends (s3)
-	// only resolve to leaf objects since they have no directory
-	// primitive of their own. A name ending in "/" reports only a stored directory marker, on every backend.
+	// Exists reports whether a key is stored at name or, for a name not ending in "/", under name + "/"; osfs and memfs also report an empty directory made outside s2.
+	// A name ending in "/" reports only a stored directory marker.
 	Exists(ctx context.Context, name string) (bool, error)
 	// Put writes obj to the storage atomically per object. Any metadata on
 	// obj is persisted as part of the same call.
