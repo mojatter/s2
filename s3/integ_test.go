@@ -155,6 +155,10 @@ func (s *S3IntegrationSuite) TestExists() {
 	s.Require().NoError(s2test.TestStorageExists(context.Background(), s.strg))
 }
 
+func (s *S3IntegrationSuite) TestObjectConcurrency() {
+	s.Require().NoError(s2test.TestStorageObjectConcurrency(context.Background(), s.strg))
+}
+
 func (s *S3IntegrationSuite) TestCopyMove() {
 	s.Require().NoError(s2test.TestStorageCopyMove(context.Background(), s.strg))
 }

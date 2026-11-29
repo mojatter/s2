@@ -105,6 +105,10 @@ func (s *GCSIntegrationSuite) TestExists() {
 	s.Require().NoError(s2test.TestStorageExists(context.Background(), s.strg))
 }
 
+func (s *GCSIntegrationSuite) TestObjectConcurrency() {
+	s.Require().NoError(s2test.TestStorageObjectConcurrency(context.Background(), s.strg))
+}
+
 func (s *GCSIntegrationSuite) TestCopyMove() {
 	s.Require().NoError(s2test.TestStorageCopyMove(context.Background(), s.strg))
 }

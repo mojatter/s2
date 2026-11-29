@@ -21,7 +21,9 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"testing/iotest"
+	"time"
 
 	"github.com/mojatter/s2"
 )
@@ -1128,6 +1130,98 @@ func TestStorageExists(ctx context.Context, strg s2.Storage) error {
 		if ok {
 			return fmt.Errorf("Exists(%q) = true after deleting %q, want false", name, dirKey)
 		}
+	}
+	return nil
+}
+
+// TestStorageObjectConcurrency validates that the accessors of objects from List, Get and Stat answer the same on several goroutines at once.
+// Without -race it reports only answers that differ, so run it with -race. It removes the fixture afterwards.
+func TestStorageObjectConcurrency(ctx context.Context, strg s2.Storage) error {
+	const base = "s2test-object-concurrency"
+	defer func() { _ = strg.DeleteRecursive(context.WithoutCancel(ctx), base+"/") }()
+
+	names := []string{base + "/a.txt", base + "/b.txt", base + "/sub/c.txt"}
+	for _, name := range names {
+		obj := s2.NewObjectBytes(name, []byte(name), s2.WithMetadata(s2.Metadata{"k": name}), s2.WithContentType("text/plain"))
+		if err := strg.Put(ctx, obj); err != nil {
+			return fmt.Errorf("Put(%q) failed: %w", name, err)
+		}
+	}
+
+	type lookup struct {
+		label string
+		obj   s2.Object
+	}
+	res, err := strg.List(ctx, s2.ListOptions{Prefix: base + "/", Recursive: true})
+	if err != nil {
+		return fmt.Errorf("List(%q) failed: %w", base+"/", err)
+	}
+	if len(res.Objects) != len(names) {
+		return fmt.Errorf("List(%q) returned %d objects, want %d", base+"/", len(res.Objects), len(names))
+	}
+	var lookups []lookup
+	for _, obj := range res.Objects {
+		lookups = append(lookups, lookup{label: "List", obj: obj})
+	}
+	for _, name := range names {
+		obj, err := strg.Get(ctx, name)
+		if err != nil {
+			return fmt.Errorf("Get(%q) failed: %w", name, err)
+		}
+		lookups = append(lookups, lookup{label: fmt.Sprintf("Get(%q)", name), obj: obj})
+		if obj, err = s2.Stat(ctx, strg, name); err != nil {
+			return fmt.Errorf("Stat(%q) failed: %w", name, err)
+		}
+		lookups = append(lookups, lookup{label: fmt.Sprintf("Stat(%q)", name), obj: obj})
+	}
+
+	// Every goroutine starts on an object nothing has read yet, where a lazy accessor resolves.
+	const workers = 8
+	type attrs struct {
+		name, contentType, etag string
+		length                  uint64
+		lastModified            time.Time
+		metadata                s2.Metadata
+		class                   s2.StorageClass
+	}
+	got := make([][workers]attrs, len(lookups))
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i, l := range lookups {
+		for w := range workers {
+			wg.Go(func() {
+				<-start
+				got[i][w] = attrs{
+					name:         l.obj.Name(),
+					contentType:  l.obj.ContentType(),
+					etag:         l.obj.ETag(),
+					length:       l.obj.Length(),
+					lastModified: l.obj.LastModified(),
+					metadata:     maps.Clone(l.obj.Metadata()),
+					class:        s2.StorageClassOf(l.obj),
+				}
+			})
+		}
+	}
+	close(start)
+	wg.Wait()
+
+	var errs []string
+	for i, l := range lookups {
+		want := got[i][0]
+		if l.label == "List" {
+			l.label = fmt.Sprintf("List %q", want.name)
+		}
+		for _, a := range got[i][1:] {
+			if a.name != want.name || a.contentType != want.contentType || a.etag != want.etag || a.length != want.length ||
+				!a.lastModified.Equal(want.lastModified) || !maps.Equal(a.metadata, want.metadata) || !sameStorageClass(a.class, want.class) {
+				errs = append(errs, fmt.Sprintf("%s: goroutines read %+v and %+v", l.label, want, a))
+				break
+			}
+		}
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("TestStorageObjectConcurrency found %d errors:\n\t%s", len(errs), strings.Join(errs, "\n\t"))
 	}
 	return nil
 }

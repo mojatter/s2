@@ -38,11 +38,12 @@
 // is no defined ordering — but no torn writes are exposed.
 //
 // An Object's attribute accessors — Name, Length, LastModified, Metadata,
-// ContentType and ETag — are safe for concurrent use by multiple goroutines,
-// on an Object returned by Get or List as much as on one you built, and Put
-// leaves them alone. A backend that resolves an attribute lazily on first call
-// must synchronize that itself; the fs backend reads its sidecar under a
-// sync.Once.
+// ContentType and ETag, and StorageClass where the Object has one — are safe
+// for concurrent use by multiple goroutines, on an Object returned by Get or
+// List as much as on one you built, and Put leaves them alone. A backend that
+// resolves an attribute lazily on first call must synchronize that itself;
+// the fs backend reads its sidecar under a sync.Once.
+// s2test.TestStorageObjectConcurrency checks this when run with -race.
 //
 // Open and OpenRange differ by how the Object was made. One from
 // [NewObjectReader] or [NewObjectBytes] wraps a single reader and hands the
