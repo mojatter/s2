@@ -430,4 +430,4 @@ An object the backend lists but cannot read as stored, such as a document that c
 
 s2-server compiles its backends in by import, so serving a backend from another module needs a main package of its own: a copy of [cmd/s2-server/main.go](../cmd/s2-server/main.go) that also imports the backend's package.
 
-For example, [s2-gdrive](https://github.com/mojatter/s2-gdrive) is a Google Drive backend in its own module, with a main package of its own: `s2-gdrive server` runs s2-server on Google Drive.
+For example, [s2-gdrive](https://github.com/mojatter/s2-gdrive) is a Google Drive backend in its own module, with a main package of its own: `s2-gdrive server` runs s2-server on Google Drive. [s2-sql](https://github.com/mojatter/s2-sql) does the same for SQLite and PostgreSQL: `s2-sql server` runs s2-server on a SQL database.
