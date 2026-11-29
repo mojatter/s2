@@ -110,6 +110,10 @@ func (s *AzblobIntegrationSuite) TestExists() {
 	s.Require().NoError(s2test.TestStorageExists(context.Background(), s.strg))
 }
 
+func (s *AzblobIntegrationSuite) TestObjectConcurrency() {
+	s.Require().NoError(s2test.TestStorageObjectConcurrency(context.Background(), s.strg))
+}
+
 func (s *AzblobIntegrationSuite) TestCopyMove() {
 	s.Require().NoError(s2test.TestStorageCopyMove(context.Background(), s.strg))
 }

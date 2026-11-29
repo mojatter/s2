@@ -9,6 +9,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -664,6 +665,75 @@ func TestStorageStatComparesClass(t *testing.T) {
 			err := TestStorageStat(t.Context(), &classView{Storage: newMemFS(t), getClass: restored, statClass: tc.statClass})
 			if (err != nil) != tc.wantErr {
 				t.Errorf("TestStorageStat error = %v, want error %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+// driftingView answers Get, List or Stat, as drift selects, with objects whose Metadata changes on every call.
+type driftingView struct {
+	s2.Storage
+	drift string
+}
+
+type driftingObject struct {
+	s2.Object
+	calls *atomic.Int64
+}
+
+func (o driftingObject) Metadata() s2.Metadata {
+	return s2.Metadata{"call": strconv.FormatInt(o.calls.Add(1), 10)}
+}
+
+func (v driftingView) Get(ctx context.Context, name string) (s2.Object, error) {
+	obj, err := v.Storage.Get(ctx, name)
+	if err != nil || v.drift != "Get" {
+		return obj, err
+	}
+	return driftingObject{Object: obj, calls: new(atomic.Int64)}, nil
+}
+
+func (v driftingView) Stat(ctx context.Context, name string) (s2.Object, error) {
+	obj, err := s2.Stat(ctx, v.Storage, name)
+	if err != nil || v.drift != "Stat" {
+		return obj, err
+	}
+	return driftingObject{Object: obj, calls: new(atomic.Int64)}, nil
+}
+
+func (v driftingView) List(ctx context.Context, opts s2.ListOptions) (s2.ListResult, error) {
+	res, err := v.Storage.List(ctx, opts)
+	if err != nil || v.drift != "List" {
+		return res, err
+	}
+	for i, obj := range res.Objects {
+		res.Objects[i] = driftingObject{Object: obj, calls: new(atomic.Int64)}
+	}
+	return res, nil
+}
+
+func TestStorageObjectConcurrencyReportsDrift(t *testing.T) {
+	testCases := []struct {
+		caseName string
+		drift    string
+		wantErr  string
+	}{
+		{caseName: "memfs"},
+		{caseName: "Get drifts", drift: "Get", wantErr: `Get("`},
+		{caseName: "List drifts", drift: "List", wantErr: `List "`},
+		{caseName: "Stat drifts", drift: "Stat", wantErr: `Stat("`},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.caseName, func(t *testing.T) {
+			err := TestStorageObjectConcurrency(t.Context(), driftingView{Storage: newMemFS(t), drift: tc.drift})
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Errorf("TestStorageObjectConcurrency error = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("TestStorageObjectConcurrency error = %v, want one naming %s", err, tc.wantErr)
 			}
 		})
 	}

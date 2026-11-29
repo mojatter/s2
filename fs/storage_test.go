@@ -329,6 +329,21 @@ func (s *StorageTestSuite) TestS2TestExists() {
 	s.Require().NoError(s2test.TestStorageExists(context.Background(), strg))
 }
 
+func (s *StorageTestSuite) TestS2TestObjectConcurrency() {
+	testCases := []struct {
+		caseName string
+		strg     s2.Storage
+	}{
+		{caseName: "memfs", strg: NewStorageMem(s2.Config{})},
+		{caseName: "osfs", strg: NewStorageDir(s.T().TempDir())},
+	}
+	for _, tc := range testCases {
+		s.Run(tc.caseName, func() {
+			s.Require().NoError(s2test.TestStorageObjectConcurrency(context.Background(), tc.strg))
+		})
+	}
+}
+
 func (s *StorageTestSuite) TestS2TestCopyMove() {
 	strg := NewStorageMem(s2.Config{})
 	s.Require().NoError(s2test.TestStorageCopyMove(context.Background(), strg))
@@ -4638,6 +4653,7 @@ func TestConfinedRootConforms(t *testing.T) {
 		{caseName: "GetPut", check: func(ctx context.Context, strg s2.Storage) error { return s2test.TestStorageGetPut(ctx, strg) }},
 		{caseName: "GetNotExist", check: s2test.TestStorageGetNotExist},
 		{caseName: "Exists", check: s2test.TestStorageExists},
+		{caseName: "ObjectConcurrency", check: s2test.TestStorageObjectConcurrency},
 		{caseName: "CopyMove", check: s2test.TestStorageCopyMove},
 		{caseName: "Delete", check: s2test.TestStorageDelete},
 		{caseName: "PutMetadata", check: func(ctx context.Context, strg s2.Storage) error { return s2test.TestStoragePutMetadata(ctx, strg) }},

@@ -994,6 +994,11 @@ func (s *StorageTestSuite) TestS2TestExists() {
 	s.Require().NoError(s2test.TestStorageExists(context.Background(), strg))
 }
 
+func (s *StorageTestSuite) TestS2TestObjectConcurrency() {
+	_, strg := s.testMockClient()
+	s.Require().NoError(s2test.TestStorageObjectConcurrency(context.Background(), strg))
+}
+
 func (s *StorageTestSuite) TestS2TestCopyMove() {
 	_, strg := s.testMockClient()
 	s.Require().NoError(s2test.TestStorageCopyMove(context.Background(), strg))
