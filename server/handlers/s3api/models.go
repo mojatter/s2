@@ -82,6 +82,12 @@ type LocationConstraint struct {
 	Location string   `xml:",chardata"`
 }
 
+// CreateBucketConfiguration is the optional XML body for CreateBucket; another root element is MalformedXML, as on MinIO.
+type CreateBucketConfiguration struct {
+	XMLName            xml.Name `xml:"CreateBucketConfiguration"`
+	LocationConstraint string   `xml:"LocationConstraint"`
+}
+
 // DeleteObjectsRequest is the XML body for DeleteObjects (POST /{bucket}?delete).
 type DeleteObjectsRequest struct {
 	XMLName xml.Name       `xml:"Delete"`

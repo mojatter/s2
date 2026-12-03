@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/xml"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/mojatter/s2"
 	"github.com/mojatter/s2/server"
@@ -155,6 +157,8 @@ func (s *BucketsTestSuite) TestCreateBucket() {
 	testCases := []struct {
 		caseName    string
 		bucket      string
+		body        string
+		bodyReader  io.Reader // used in place of body when set
 		wantStatus  int
 		wantErrCode string
 	}{
@@ -172,19 +176,88 @@ func (s *BucketsTestSuite) TestCreateBucket() {
 			wantStatus:  http.StatusBadRequest,
 			wantErrCode: "InvalidBucketName",
 		},
+		{
+			caseName:   "location constraint",
+			bucket:     "with-location",
+			body:       `<CreateBucketConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><LocationConstraint>ap-northeast-1</LocationConstraint></CreateBucketConfiguration>`,
+			wantStatus: http.StatusOK,
+		},
+		{
+			// us-east-1 S3 accepts it; MinIO and s2 check the root, as DeleteObjects does.
+			caseName:    "other root element",
+			bucket:      "other-root",
+			body:        `<foo/>`,
+			wantStatus:  http.StatusBadRequest,
+			wantErrCode: "MalformedXML",
+		},
+		{
+			// A virtual-hosted PutObject of an SVG file reaches s2-server as this request.
+			caseName:    "SVG",
+			bucket:      "svg",
+			body:        `<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect width="1" height="1"/></svg>`,
+			wantStatus:  http.StatusBadRequest,
+			wantErrCode: "MalformedXML",
+		},
+		{
+			caseName:    "body read error",
+			bucket:      "read-error",
+			bodyReader:  iotest.ErrReader(io.ErrUnexpectedEOF),
+			wantStatus:  http.StatusBadRequest,
+			wantErrCode: "MalformedXML",
+		},
+		{
+			// A virtual-hosted PutObject of "v" reaches s2-server as this request.
+			caseName:    "body not XML",
+			bucket:      "not-xml",
+			body:        "v",
+			wantStatus:  http.StatusBadRequest,
+			wantErrCode: "MalformedXML",
+		},
+		{
+			caseName:   "no namespace",
+			bucket:     "no-namespace",
+			body:       `<CreateBucketConfiguration/>`,
+			wantStatus: http.StatusOK,
+		},
+		{
+			caseName:    "body over the XML limit",
+			bucket:      "over-limit",
+			bodyReader:  io.MultiReader(strings.NewReader("<CreateBucketConfiguration>"), strings.NewReader(strings.Repeat("a", maxXMLRequestBody+1))),
+			wantStatus:  http.StatusBadRequest,
+			wantErrCode: "MaxMessageLengthExceeded",
+		},
+		{
+			// A virtual-hosted PutObject over HTTPS from a current SDK arrives chunk-framed.
+			caseName:    "aws-chunked PutObject body",
+			bucket:      "aws-chunked",
+			body:        "1\r\nv\r\n0\r\nx-amz-checksum-crc32:AAAAAA==\r\n\r\n",
+			wantStatus:  http.StatusBadRequest,
+			wantErrCode: "MalformedXML",
+		},
+		{
+			caseName:    "truncated XML",
+			bucket:      "truncated-xml",
+			body:        "<CreateBucketConfiguration>",
+			wantStatus:  http.StatusBadRequest,
+			wantErrCode: "MalformedXML",
+		},
 	}
 	for _, tc := range testCases {
 		s.Run(tc.caseName, func() {
-			req := httptest.NewRequest("PUT", "/"+tc.bucket, nil)
+			body := tc.bodyReader
+			if body == nil {
+				body = strings.NewReader(tc.body)
+			}
+			req := httptest.NewRequest("PUT", "/"+tc.bucket, body)
 			req.SetPathValue("bucket", tc.bucket)
 			w := httptest.NewRecorder()
 			handleCreateBucket(s.server, w, req)
 
 			s.Equal(tc.wantStatus, w.Code)
+			exists, err := s.server.Buckets.Exists(req.Context(), tc.bucket)
+			s.Require().NoError(err)
+			s.Equal(tc.wantErrCode == "", exists)
 			if tc.wantErrCode == "" {
-				exists, err := s.server.Buckets.Exists(req.Context(), tc.bucket)
-				s.Require().NoError(err)
-				s.True(exists)
 				return
 			}
 			var errResp ErrorResponse
