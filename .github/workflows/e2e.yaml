@@ -30,4 +30,4 @@ jobs:
       -
         name: Show s2 logs on failure
         if: failure()
-        run: docker compose -f s2test/e2e/docker-compose.yml logs s2 s2-mem
+        run: docker compose -f s2test/e2e/docker-compose.yml logs s2 s2-mem s2-vhost

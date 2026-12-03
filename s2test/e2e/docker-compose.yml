@@ -38,6 +38,25 @@ services:
     tmpfs:
       - /var/lib/s2
 
+  s2-vhost:
+    build:
+      context: ../..
+      dockerfile: server/Dockerfile
+      args:
+        GOWORK: "/app/go.work"
+    environment:
+      S2_SERVER_LISTEN: ":9000"
+      S2_SERVER_USER: "testkey"
+      S2_SERVER_PASSWORD: "testsecret"
+      S2_SERVER_DOMAINS: "s2.test"
+    tmpfs:
+      - /var/lib/s2
+    networks:
+      default:
+        aliases:
+          - s2.test
+          - vhost-bucket.s2.test
+
   test:
     image: amazon/aws-cli
     depends_on:
@@ -46,6 +65,8 @@ services:
       s2-mem:
         condition: service_started
       s2-users:
+        condition: service_started
+      s2-vhost:
         condition: service_started
     environment:
       AWS_ACCESS_KEY_ID: "testkey"
