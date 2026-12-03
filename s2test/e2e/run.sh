@@ -53,6 +53,7 @@ wait_for_server_as() {
 wait_for_server "s2 (osfs)" "$ENDPOINT"
 wait_for_server "s2-mem" "$ENDPOINT_MEM"
 wait_for_server_as "s2-users" "rootkey" "rootsecret" "$ENDPOINT_USERS"
+wait_for_server "s2-vhost" "http://s2.test:9000"
 
 passed=0
 failed=0
@@ -458,6 +459,89 @@ run_test "Users_ReadOnlyMultipartListingsDenied" sh -c '
 run_test "Users_RootStillHasFullAccess" sh -c '
   AWS_ACCESS_KEY_ID=rootkey AWS_SECRET_ACCESS_KEY=rootsecret \
     aws s3api --endpoint-url "'"$ENDPOINT_USERS"'" delete-object --bucket users-bucket --key hello.txt
+'
+
+# Virtual-hosted-style requests on s2-vhost (S2_SERVER_DOMAINS=s2.test); VH_CFG makes the CLI put the bucket in the host.
+export VH_EP="http://s2.test:9000" VH_CFG=/tmp/aws-vhost-config
+printf '[default]\ns3 =\n  addressing_style = virtual\n' > "$VH_CFG"
+
+run_test "Vhost_CreateBucket" sh -c '
+  set -e
+  AWS_CONFIG_FILE=$VH_CFG aws --endpoint-url "$VH_EP" s3api create-bucket --bucket vhost-bucket
+  out=$(aws --endpoint-url "$VH_EP" s3api list-buckets --query "Buckets[].Name" --output text)
+  [ "$out" = "vhost-bucket" ]
+'
+
+run_test "Vhost_PutHeadListGet" sh -c '
+  set -e
+  echo -n "vhost body" | AWS_CONFIG_FILE=$VH_CFG aws --endpoint-url "$VH_EP" s3 cp - s3://vhost-bucket/dir/hello.txt
+  AWS_CONFIG_FILE=$VH_CFG aws --endpoint-url "$VH_EP" s3api head-object --bucket vhost-bucket --key dir/hello.txt
+  out=$(AWS_CONFIG_FILE=$VH_CFG aws --endpoint-url "$VH_EP" s3api list-objects-v2 --bucket vhost-bucket --prefix dir/ --query "Contents[].Key" --output text)
+  [ "$out" = "dir/hello.txt" ]
+  out=$(AWS_CONFIG_FILE=$VH_CFG aws --endpoint-url "$VH_EP" s3 cp s3://vhost-bucket/dir/hello.txt -)
+  [ "$out" = "vhost body" ]
+'
+
+run_test "Vhost_CrossStyle" sh -c '
+  set -e
+  echo -n "path body" | aws --endpoint-url "$VH_EP" s3 cp - s3://vhost-bucket/path.txt
+  out=$(AWS_CONFIG_FILE=$VH_CFG aws --endpoint-url "$VH_EP" s3 cp s3://vhost-bucket/path.txt -)
+  [ "$out" = "path body" ]
+  out=$(aws --endpoint-url "$VH_EP" s3 cp s3://vhost-bucket/dir/hello.txt -)
+  [ "$out" = "vhost body" ]
+'
+
+# Before #594 a zero-byte virtual-hosted PutObject created a bucket named after the key.
+run_test "Vhost_ZeroBytePutCreatesNoBucket" sh -c '
+  set -e
+  AWS_CONFIG_FILE=$VH_CFG aws --endpoint-url "$VH_EP" s3api put-object --bucket vhost-bucket --key empty
+  out=$(aws --endpoint-url "$VH_EP" s3api list-buckets --query "Buckets[].Name" --output text)
+  [ "$out" = "vhost-bucket" ]
+  out=$(AWS_CONFIG_FILE=$VH_CFG aws --endpoint-url "$VH_EP" s3api head-object --bucket vhost-bucket --key empty --query ContentLength --output text)
+  [ "$out" = "0" ]
+'
+
+run_test "Vhost_DeleteObjects" sh -c '
+  set -e
+  AWS_CONFIG_FILE=$VH_CFG aws --endpoint-url "$VH_EP" s3api delete-objects --bucket vhost-bucket \
+    --delete "{\"Objects\":[{\"Key\":\"path.txt\"},{\"Key\":\"empty\"}],\"Quiet\":true}"
+  out=$(AWS_CONFIG_FILE=$VH_CFG aws --endpoint-url "$VH_EP" s3api list-objects-v2 --bucket vhost-bucket --query "Contents[].Key" --output text)
+  [ "$out" = "dir/hello.txt" ]
+'
+
+run_test "Vhost_MultipartLocation" sh -c '
+  set -e
+  upload_id=$(AWS_CONFIG_FILE=$VH_CFG aws --endpoint-url "$VH_EP" s3api create-multipart-upload \
+    --bucket vhost-bucket --key mp.bin --query "UploadId" --output text)
+  printf "vhostpart" > /tmp/vhpart.bin
+  etag=$(AWS_CONFIG_FILE=$VH_CFG aws --endpoint-url "$VH_EP" s3api upload-part \
+    --bucket vhost-bucket --key mp.bin --upload-id "$upload_id" \
+    --part-number 1 --body /tmp/vhpart.bin --query "ETag" --output text)
+  loc=$(AWS_CONFIG_FILE=$VH_CFG aws --endpoint-url "$VH_EP" s3api complete-multipart-upload \
+    --bucket vhost-bucket --key mp.bin --upload-id "$upload_id" \
+    --multipart-upload "{\"Parts\":[{\"PartNumber\":1,\"ETag\":$etag}]}" --query Location --output text)
+  [ "$loc" = "http://vhost-bucket.s2.test:9000/mp.bin" ]
+'
+
+run_test "Vhost_PresignedGetObject" sh -c '
+  set -e
+  url=$(AWS_CONFIG_FILE=$VH_CFG aws --endpoint-url "$VH_EP" s3 presign s3://vhost-bucket/dir/hello.txt --expires-in 300)
+  case "$url" in http://vhost-bucket.s2.test:9000/*) ;; *) exit 1 ;; esac
+  out=$(curl -sS -f "$url")
+  [ "$out" = "vhost body" ]
+  tampered=$(echo "$url" | sed "s/X-Amz-Signature=[0-9a-f]*/X-Amz-Signature=deadbeef/")
+  status=$(curl -sS -o /dev/null -w "%{http_code}" "$tampered")
+  [ "$status" = "403" ]
+'
+
+# On a bucket host the health path is an object key; on the domain itself it is still the health check.
+run_test "Vhost_HealthzKey" sh -c '
+  set -e
+  echo -n "not health" | AWS_CONFIG_FILE=$VH_CFG aws --endpoint-url "$VH_EP" s3 cp - s3://vhost-bucket/healthz
+  out=$(AWS_CONFIG_FILE=$VH_CFG aws --endpoint-url "$VH_EP" s3 cp s3://vhost-bucket/healthz -)
+  [ "$out" = "not health" ]
+  out=$(curl -sS -f "$VH_EP/healthz")
+  [ "$out" = "ok" ]
 '
 
 # Cleanup

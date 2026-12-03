@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -46,6 +47,7 @@ func (s *IntegrationSuite) SetupTest() {
 	cfg.Root = s.T().TempDir()
 	cfg.User = testAccessKey
 	cfg.Password = testSecretKey
+	cfg.Domains = []string{"s2.test"}
 
 	srv, err := server.NewServer(context.Background(), cfg)
 	s.Require().NoError(err)
@@ -721,6 +723,91 @@ func (s *IntegrationSuite) TestPresignedGetObject_TamperedSignatureRejected() {
 }
 
 // --- Helpers ---
+
+// virtualHostedClient returns an SDK client on http://s2.test:<port> that dials the test server for every host.
+func (s *IntegrationSuite) virtualHostedClient() (*s3.Client, *http.Client) {
+	addr := s.ts.Listener.Addr().String()
+	_, port, err := net.SplitHostPort(addr)
+	s.Require().NoError(err)
+	hc := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}}}
+	client := s3.NewFromConfig(aws.Config{
+		Region:      "us-east-1",
+		Credentials: credentials.NewStaticCredentialsProvider(testAccessKey, testSecretKey, ""),
+		HTTPClient:  hc,
+	}, func(o *s3.Options) {
+		o.BaseEndpoint = aws.String("http://s2.test:" + port)
+	})
+	return client, hc
+}
+
+func (s *IntegrationSuite) TestVirtualHostedStyle() {
+	ctx := context.Background()
+	vh, hc := s.virtualHostedClient()
+	bucket := "vh-bucket"
+	key := "dir/a b+c%2Fé.txt"
+
+	_, err := vh.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket)})
+	s.Require().NoError(err)
+	for k, body := range map[string]string{key: "hello", "healthz": "not health", "empty": ""} {
+		_, err = vh.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(bucket), Key: aws.String(k), Body: strings.NewReader(body)})
+		s.Require().NoError(err, k)
+	}
+
+	// A zero-byte PutObject must not become a CreateBucket for its key.
+	lb, err := vh.ListBuckets(ctx, &s3.ListBucketsInput{})
+	s.Require().NoError(err)
+	s.Require().Len(lb.Buckets, 1)
+	s.Equal(bucket, aws.ToString(lb.Buckets[0].Name))
+
+	for _, c := range []*s3.Client{vh, s.client} {
+		out, err := c.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)})
+		s.Require().NoError(err)
+		b, err := io.ReadAll(out.Body)
+		_ = out.Body.Close()
+		s.Require().NoError(err)
+		s.Equal("hello", string(b))
+	}
+
+	// The health path is an object key on a bucket host.
+	hout, err := vh.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String("healthz")})
+	s.Require().NoError(err)
+	hb, err := io.ReadAll(hout.Body)
+	_ = hout.Body.Close()
+	s.Require().NoError(err)
+	s.Equal("not health", string(hb))
+
+	list, err := vh.ListObjectsV2(ctx, &s3.ListObjectsV2Input{Bucket: aws.String(bucket), Prefix: aws.String("dir/")})
+	s.Require().NoError(err)
+	s.Require().Len(list.Contents, 1)
+	s.Equal(key, aws.ToString(list.Contents[0].Key))
+
+	ps, err := s3.NewPresignClient(vh).PresignGetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)})
+	s.Require().NoError(err)
+	s.True(strings.HasPrefix(ps.URL, "http://"+bucket+".s2.test:"), ps.URL)
+	testCases := []struct {
+		caseName   string
+		url        string
+		wantStatus int
+	}{
+		{caseName: "presigned", url: ps.URL, wantStatus: http.StatusOK},
+		{caseName: "tampered", url: strings.Replace(ps.URL, "X-Amz-Signature=", "X-Amz-Signature=0", 1), wantStatus: http.StatusForbidden},
+	}
+	for _, tc := range testCases {
+		s.Run(tc.caseName, func() {
+			resp, err := hc.Get(tc.url)
+			s.Require().NoError(err)
+			_ = resp.Body.Close()
+			s.Equal(tc.wantStatus, resp.StatusCode)
+		})
+	}
+
+	_, err = vh.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)})
+	s.Require().NoError(err)
+	_, err = s.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)})
+	s.Error(err)
+}
 
 func (s *IntegrationSuite) createTestBucket(name string) {
 	s.T().Helper()

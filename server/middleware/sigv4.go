@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,6 +23,9 @@ const (
 	// emptyStringSHA256 is the hex SHA-256 of the empty string.
 	emptyStringSHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 )
+
+// errHostNotSigned rejects a signature that leaves out host, which names the bucket on a virtual-hosted request; AWS and MinIO require it too.
+var errHostNotSigned = errors.New("SignedHeaders must include host")
 
 // SigV4 returns a handler that enforces AWS Signature Version 4 authentication for S3 API routes.
 // Authentication is skipped when no credentials are configured (AuthEnabled false).
@@ -149,6 +154,9 @@ func verifySignatureV4(r *http.Request, lookup func(accessKeyID string) (user *s
 	}
 
 	signedHeaders := strings.Split(signedHeadersStr, ";")
+	if !slices.Contains(signedHeaders, "host") {
+		return nil, errHostNotSigned
+	}
 	payloadHash := r.Header.Get("X-Amz-Content-Sha256")
 	if payloadHash == "" {
 		payloadHash = emptyStringSHA256
@@ -214,6 +222,9 @@ func verifyPresignedV4(r *http.Request, lookup func(accessKeyID string) (user *s
 	}
 
 	signedHeaders := strings.Split(signedHeadersStr, ";")
+	if !slices.Contains(signedHeaders, "host") {
+		return nil, errHostNotSigned
+	}
 	// X-Amz-Signature must be excluded from the canonical query string.
 	filteredQuery := stripQueryParam(r.URL.RawQuery, "X-Amz-Signature")
 	canonReq := buildCanonicalRequest(r, signedHeaders, filteredQuery, "UNSIGNED-PAYLOAD")
@@ -300,7 +311,7 @@ func getSignedHeaderValue(r *http.Request, name string) string {
 }
 
 func canonicalURI(r *http.Request) string {
-	path := r.URL.Path
+	path := server.SignedPath(r)
 	if path == "" {
 		return "/"
 	}

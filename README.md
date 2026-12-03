@@ -34,7 +34,7 @@ MinIO was the go-to S3-compatible server for local development, but it entered m
 
 ## Migrating from MinIO
 
-For most local-development use cases, replacing MinIO with S2 is a one-line change in `docker-compose.yml`. S2 serves the S3 API at the root path on `:9000` — the same endpoint layout MinIO uses — so existing S3 clients need no changes. The Web Console runs on a dedicated port (`:9001` by default) so that the S3 API owns the root path cleanly.
+For most local-development use cases, replacing MinIO with S2 is a one-line change in `docker-compose.yml`. S2 serves the S3 API at the root path on `:9000` — the same endpoint layout MinIO uses — so existing S3 clients need no changes; a client that puts the bucket in the host name needs `S2_SERVER_DOMAINS`, as on MinIO it needs `MINIO_DOMAIN` (see [Virtual-hosted-style requests](#virtual-hosted-style-requests)). The Web Console runs on a dedicated port (`:9001` by default) so that the S3 API owns the root path cleanly.
 
 **docker-compose.yml**
 
@@ -64,6 +64,7 @@ volumes:
 | `MINIO_ROOT_PASSWORD` | `S2_SERVER_PASSWORD` |
 | `MINIO_VOLUMES` | `S2_SERVER_ROOT` (default `/var/lib/s2`) |
 | `MINIO_DEFAULT_BUCKETS` | `S2_SERVER_BUCKETS` |
+| `MINIO_DOMAIN` | `S2_SERVER_DOMAINS` |
 | `MINIO_BROWSER` / `MINIO_CONSOLE_ADDRESS` | `S2_SERVER_CONSOLE_LISTEN` (default `:9001`; empty disables) |
 
 **Migrating existing data** — use any S3 client to copy data from MinIO to S2:
@@ -450,6 +451,7 @@ if _, err := strg.Get(ctx, "missing.txt"); errors.Is(err, s2.ErrNotExist) {
 | `S2_SERVER_USER` | — | Username for authentication (disables auth if empty) |
 | `S2_SERVER_PASSWORD` | — | Password for authentication |
 | `S2_SERVER_BUCKETS` | — | Comma-separated list of buckets to create on startup |
+| `S2_SERVER_DOMAINS` | — | Comma-separated host names under which `<bucket>.<domain>` serves virtual-hosted-style requests (see [Virtual-hosted-style requests](#virtual-hosted-style-requests)) |
 | `S2_SERVER_MAX_UPLOAD_SIZE` | `5368709120` (`16777216` on `memfs`) | Largest object in bytes accepted by PutObject, UploadPart (and the range an UploadPartCopy copies) and a console upload |
 | `S2_SERVER_MAX_PREVIEW_SIZE` | `10485760` | Largest text file in bytes the console previews (0 or negative uses the default) |
 | `S2_SERVER_MULTIPART_MAX_AGE` | `86400` | Seconds an unfinished multipart upload stays usable; past it the upload is refused and its parts are reclaimed (negative keeps uploads forever) |
@@ -509,6 +511,22 @@ aws --profile s2 s3 ls
 **Presigned URLs** — S2 verifies AWS SigV4 signatures passed in the query string (`X-Amz-Algorithm=AWS4-HMAC-SHA256`, `X-Amz-Signature`, …), so URLs produced by `s3.NewPresignClient` (Go) or `s3.getSignedUrl` (JavaScript) work for GET and PUT. The body of a presigned PUT is treated as `UNSIGNED-PAYLOAD`.
 
 **Multiple principals with scoped, IAM-style policies** — beyond the single `user`/`password` pair above, the config file can define a `users` list, each with its own credentials and an optional AWS-IAM-shaped `Policy` restricting which buckets/keys/actions it may use. See [docs/users-policy.md](docs/users-policy.md).
+
+### Virtual-hosted-style requests
+
+By default the S3 API is path-style only: `http://localhost:9000/<bucket>/<key>`. A client that puts the bucket in the host name, `http://<bucket>.s2.example:9000/<key>`, needs that domain in `S2_SERVER_DOMAINS` (or `domains` in the config file); without it s2 reads the first segment of the key as the bucket. A PutObject of `hello.txt` becomes a CreateBucket, refused with `400 MalformedXML`, or creating a bucket named `hello.txt` when the body is empty; a PutObject of `dir/hello.txt` writes `hello.txt` into bucket `dir` if that bucket exists, whatever bucket the client meant. Alternatively, switch the client to path style (`UsePathStyle` in Go, `forcePathStyle` in JavaScript, `addressing_style = path` for boto3 and the AWS CLI).
+
+```sh
+S2_SERVER_DOMAINS=s2.example s2-server
+```
+
+- A request whose `Host` is `<bucket>.<domain>` is served as `/<bucket><path>`, and the port is ignored. A `Host` equal to a domain, or any other host such as `localhost`, stays path-style, so both styles work side by side.
+- Entries are host names only, with no scheme, port or wildcard. When several match, the longest wins.
+- Each bucket host must resolve to the server: a wildcard DNS record, or `/etc/hosts` entries or Docker network aliases for local work.
+- On a bucket host the health path is an object key; the health check answers on the domain itself.
+- With authentication on, a signature must cover the `host` header, since on a bucket host it names the bucket; a request or presigned URL that leaves it out answers `403 SignatureDoesNotMatch` on either style. AWS SDKs and the AWS CLI always sign it.
+- CompleteMultipartUpload answers with the object's absolute URL in the style of the request, with the scheme from `X-Forwarded-Proto` when it is `http` or `https`, otherwise `http`.
+- The Web Console is unaffected.
 
 ### Config file
 
