@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -149,7 +151,7 @@ func (s *Server) S3Handler() http.Handler {
 	reject := func(w http.ResponseWriter, r *http.Request) {
 		WriteS3Error(w, r, "InvalidArgument", "The request path is not valid", http.StatusBadRequest)
 	}
-	return s.buildMux(s3Handlers, cleanPathHandler(reject), requestLogHandler, healthHandler(s.Config.HealthPath), corsHandler)
+	return s.buildMux(s3Handlers, cleanPathHandler(reject), requestLogHandler, healthHandler(s.Config.HealthPath), virtualHostHandler(s.Config.Domains), corsHandler)
 }
 
 // cleanPathHandler answers with reject when the request path is not already
@@ -238,4 +240,61 @@ func init() {
 			ReadHeaderTimeout: 30 * time.Second,
 		}
 	})
+}
+
+type signedPathKey struct{}
+
+// SignedPath returns the path the client sent and signed, which lacks the bucket on a virtual-hosted-style request.
+func SignedPath(r *http.Request) string {
+	if p, ok := r.Context().Value(signedPathKey{}).(string); ok {
+		return p
+	}
+	return r.URL.Path
+}
+
+// virtualHostBucket returns the bucket name host addresses under one of domains, or "" for a path-style host.
+func virtualHostBucket(host string, domains []string) string {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	bucket := ""
+	for _, d := range domains {
+		if host == d {
+			return ""
+		}
+		if b, ok := strings.CutSuffix(host, "."+d); ok && b != "" && (bucket == "" || len(b) < len(bucket)) {
+			bucket = b
+		}
+	}
+	return bucket
+}
+
+// virtualHostHandler serves a request whose Host is <bucket>.<domain> as the path-style /<bucket><path>.
+func virtualHostHandler(domains []string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		if len(domains) == 0 {
+			return next
+		}
+		lower := make([]string, len(domains))
+		for i, d := range domains {
+			lower[i] = strings.ToLower(d)
+		}
+		domains = lower
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			bucket := virtualHostBucket(r.Host, domains)
+			if bucket == "" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			r2 := r.WithContext(context.WithValue(r.Context(), signedPathKey{}, r.URL.Path))
+			u := *r.URL
+			u.Path = "/" + bucket + r.URL.Path
+			if r.URL.RawPath != "" {
+				u.RawPath = "/" + url.PathEscape(bucket) + r.URL.RawPath
+			}
+			r2.URL = &u
+			next.ServeHTTP(w, r2)
+		})
+	}
 }

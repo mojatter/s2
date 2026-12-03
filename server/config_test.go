@@ -21,6 +21,28 @@ func TestLoadEnvBuckets(t *testing.T) {
 	assert.Equal(t, []string{"foo", "bar", "baz"}, cfg.Buckets)
 }
 
+func TestLoadEnvDomains(t *testing.T) {
+	testCases := []struct {
+		caseName string
+		env      string
+		want     []string
+	}{
+		{caseName: "unset keeps file", env: "", want: []string{"from-file"}},
+		{caseName: "env beats file", env: "s2.test, localhost", want: []string{"s2.test", "localhost"}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.caseName, func(t *testing.T) {
+			t.Setenv(EnvS2ServerDomains, tc.env)
+			cfgPath := filepath.Join(t.TempDir(), "config.json")
+			require.NoError(t, os.WriteFile(cfgPath, []byte(`{"domains":["from-file"]}`), 0o600))
+			cfg := DefaultConfig()
+			require.NoError(t, cfg.LoadFile(cfgPath))
+			require.NoError(t, cfg.LoadEnv())
+			assert.Equal(t, tc.want, cfg.Domains)
+		})
+	}
+}
+
 func TestDefaultConfig(t *testing.T) {
 	testCases := []struct {
 		caseName string
@@ -275,6 +297,7 @@ func TestConfigValidate(t *testing.T) {
 	testCases := []struct {
 		caseName   string
 		healthPath string
+		domains    []string
 		wantErr    bool
 	}{
 		{caseName: "default", healthPath: "/healthz", wantErr: false},
@@ -283,11 +306,20 @@ func TestConfigValidate(t *testing.T) {
 		{caseName: "missing leading slash", healthPath: "healthz", wantErr: true},
 		{caseName: "root only", healthPath: "/", wantErr: true},
 		{caseName: "relative", healthPath: "./healthz", wantErr: true},
+		{caseName: "domains", healthPath: "/healthz", domains: []string{"s2.test", "localhost"}, wantErr: false},
+		{caseName: "domain empty", healthPath: "/healthz", domains: []string{""}, wantErr: true},
+		{caseName: "domain with port", healthPath: "/healthz", domains: []string{"s2.test:9000"}, wantErr: true},
+		{caseName: "domain with scheme", healthPath: "/healthz", domains: []string{"http://s2.test"}, wantErr: true},
+		{caseName: "domain wildcard", healthPath: "/healthz", domains: []string{"*.s2.test"}, wantErr: true},
+		{caseName: "domain with space", healthPath: "/healthz", domains: []string{"s2 test"}, wantErr: true},
+		{caseName: "domain leading dot", healthPath: "/healthz", domains: []string{".s2.test"}, wantErr: true},
+		{caseName: "domain trailing dot", healthPath: "/healthz", domains: []string{"s2.test."}, wantErr: true},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.caseName, func(t *testing.T) {
 			cfg := DefaultConfig()
 			cfg.HealthPath = tc.healthPath
+			cfg.Domains = tc.domains
 			err := cfg.Validate()
 			if tc.wantErr {
 				assert.Error(t, err)

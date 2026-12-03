@@ -13,11 +13,8 @@ import (
 	"github.com/mojatter/s2"
 )
 
-// splitBucketList parses a comma-separated bucket list (used by both the
-// S2_SERVER_BUCKETS env var and the -buckets flag). Whitespace around each
-// entry is trimmed; empty entries are dropped so "a,,b" becomes ["a","b"]
-// and the zero-value "" becomes a nil slice rather than [""].
-func splitBucketList(s string) []string {
+// splitList splits a comma-separated list, trimming entries and dropping empty ones; "" gives nil.
+func splitList(s string) []string {
 	if s == "" {
 		return nil
 	}
@@ -49,6 +46,7 @@ const (
 	EnvS2ServerUser            = "S2_SERVER_USER"
 	EnvS2ServerPassword        = "S2_SERVER_PASSWORD" // #nosec G101 -- env var name, not a credential
 	EnvS2ServerBuckets         = "S2_SERVER_BUCKETS"
+	EnvS2ServerDomains         = "S2_SERVER_DOMAINS"
 	EnvS2ServerLogLevel        = "S2_SERVER_LOG_LEVEL"
 )
 
@@ -100,6 +98,8 @@ type Config struct {
 	Users []User `json:"users,omitempty"`
 	// Buckets is a list of bucket names to create on startup if they don't already exist.
 	Buckets []string `json:"buckets"`
+	// Domains are host names under which <bucket>.<domain> serves virtual-hosted-style requests; the Host port is ignored.
+	Domains []string `json:"domains"`
 	// LogLevel is the lowest level Run sets on slog's default logger: "debug", "info" (default), "warn" or "error".
 	LogLevel slog.Level `json:"log_level"`
 }
@@ -172,6 +172,12 @@ func (cfg *Config) Validate() error {
 		}
 		if cfg.HealthPath == "/" {
 			return fmt.Errorf("server: HealthPath %q must have at least one path segment", cfg.HealthPath)
+		}
+	}
+
+	for _, d := range cfg.Domains {
+		if d == "" || strings.HasPrefix(d, ".") || strings.HasSuffix(d, ".") || strings.ContainsAny(d, ":/* \t") {
+			return fmt.Errorf("server: domain %q must be a host name without port, wildcard or leading/trailing dot", d)
 		}
 	}
 
@@ -343,7 +349,10 @@ func (cfg *Config) LoadEnv() error {
 		cfg.Password = v
 	}
 	if v := os.Getenv(EnvS2ServerBuckets); v != "" {
-		cfg.Buckets = splitBucketList(v)
+		cfg.Buckets = splitList(v)
+	}
+	if v := os.Getenv(EnvS2ServerDomains); v != "" {
+		cfg.Domains = splitList(v)
 	}
 	if v := os.Getenv(EnvS2ServerLogLevel); v != "" {
 		if err := cfg.LogLevel.UnmarshalText([]byte(v)); err != nil {

@@ -586,3 +586,45 @@ func captureSlog(t *testing.T) *strings.Builder {
 	})
 	return buf
 }
+
+func TestVirtualHostHandler(t *testing.T) {
+	testCases := []struct {
+		caseName    string
+		domains     []string
+		host        string
+		target      string
+		wantPath    string
+		wantRawPath string
+		wantSigned  string
+	}{
+		{caseName: "no domains", host: "b.s2.test", target: "/k", wantPath: "/k", wantSigned: "/k"},
+		{caseName: "domain itself is path-style", domains: []string{"s2.test"}, host: "s2.test:9000", target: "/b/k", wantPath: "/b/k", wantSigned: "/b/k"},
+		{caseName: "bucket host", domains: []string{"s2.test"}, host: "b.s2.test:9000", target: "/dir/k", wantPath: "/b/dir/k", wantSigned: "/dir/k"},
+		{caseName: "bucket root", domains: []string{"s2.test"}, host: "b.s2.test", target: "/", wantPath: "/b/", wantSigned: "/"},
+		{caseName: "case-insensitive", domains: []string{"S2.Test"}, host: "B.S2.TEST", target: "/k", wantPath: "/b/k", wantSigned: "/k"},
+		{caseName: "dotted bucket", domains: []string{"s2.test"}, host: "a.b.s2.test", target: "/k", wantPath: "/a.b/k", wantSigned: "/k"},
+		{caseName: "longest domain wins", domains: []string{"s2.test", "x.s2.test"}, host: "b.x.s2.test", target: "/k", wantPath: "/b/k", wantSigned: "/k"},
+		{caseName: "host equal to any domain", domains: []string{"s2.test", "x.s2.test"}, host: "x.s2.test", target: "/b/k", wantPath: "/b/k", wantSigned: "/b/k"},
+		{caseName: "other host", domains: []string{"s2.test"}, host: "localhost:9000", target: "/b/k", wantPath: "/b/k", wantSigned: "/b/k"},
+		{caseName: "suffix without dot", domains: []string{"s2.test"}, host: "bs2.test", target: "/b/k", wantPath: "/b/k", wantSigned: "/b/k"},
+		{caseName: "empty label", domains: []string{"s2.test"}, host: ".s2.test", target: "/b/k", wantPath: "/b/k", wantSigned: "/b/k"},
+		{caseName: "trailing dot bucket host", domains: []string{"s2.test"}, host: "b.s2.test.", target: "/k", wantPath: "/b/k", wantSigned: "/k"},
+		{caseName: "trailing dot with port", domains: []string{"s2.test"}, host: "b.s2.test.:9000", target: "/k", wantPath: "/b/k", wantSigned: "/k"},
+		{caseName: "trailing dot domain itself is path-style", domains: []string{"s2.test"}, host: "s2.test.", target: "/b/k", wantPath: "/b/k", wantSigned: "/b/k"},
+		{caseName: "escaped key", domains: []string{"s2.test"}, host: "b.s2.test", target: "/a%2Fb", wantPath: "/b/a/b", wantRawPath: "/b/a%2Fb", wantSigned: "/a/b"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.caseName, func(t *testing.T) {
+			var got *http.Request
+			next := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = r })
+			req := httptest.NewRequest(http.MethodGet, tc.target, nil)
+			req.Host = tc.host
+			virtualHostHandler(tc.domains)(next).ServeHTTP(httptest.NewRecorder(), req)
+
+			require.NotNil(t, got)
+			assert.Equal(t, tc.wantPath, got.URL.Path)
+			assert.Equal(t, tc.wantRawPath, got.URL.RawPath)
+			assert.Equal(t, tc.wantSigned, SignedPath(got))
+		})
+	}
+}

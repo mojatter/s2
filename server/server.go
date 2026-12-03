@@ -140,7 +140,7 @@ func Run(args []string) error {
 		cfg.Root = *f.root
 	}
 	if f.buckets != nil {
-		cfg.Buckets = splitBucketList(*f.buckets)
+		cfg.Buckets = splitList(*f.buckets)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

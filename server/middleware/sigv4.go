@@ -300,7 +300,7 @@ func getSignedHeaderValue(r *http.Request, name string) string {
 }
 
 func canonicalURI(r *http.Request) string {
-	path := r.URL.Path
+	path := server.SignedPath(r)
 	if path == "" {
 		return "/"
 	}
