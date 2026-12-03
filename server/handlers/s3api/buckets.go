@@ -1,8 +1,11 @@
 package s3api
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -64,6 +67,19 @@ func handleCreateBucket(s *server.Server, w http.ResponseWriter, r *http.Request
 	server.SetS3Operation(r, "CreateBucket")
 	ctx := r.Context()
 	bucketName := r.PathValue("bucket")
+
+	// A non-empty body must be a CreateBucketConfiguration, as on MinIO; a virtual-hosted PutObject lands here with the object as its body (#595).
+	br := bufio.NewReader(r.Body)
+	if _, err := br.Peek(1); !errors.Is(err, io.EOF) {
+		r.Body = struct {
+			io.Reader
+			io.Closer
+		}{br, r.Body}
+		var cfg CreateBucketConfiguration
+		if !decodeXMLBody(w, r, &cfg) {
+			return
+		}
+	}
 
 	if err := s.Buckets.Create(ctx, bucketName); err != nil {
 		writeS2Error(w, r, err)
