@@ -899,6 +899,48 @@ func (s *MultipartTestSuite) TestUploadPartCopy() {
 	}
 }
 
+func (s *MultipartTestSuite) TestCompleteMultipartUploadLocation() {
+	s.server.Config.Domains = []string{"s2.test"}
+	s.createBucket("loc")
+	testCases := []struct {
+		caseName     string
+		host         string
+		target       string
+		proto        string
+		key          string
+		wantLocation string
+	}{
+		{caseName: "path-style", host: "localhost:9000", target: "/loc/dir/a.txt", key: "dir/a.txt", wantLocation: "http://localhost:9000/loc/dir/a.txt"},
+		{caseName: "virtual-hosted", host: "loc.s2.test:9000", target: "/dir/a.txt", key: "dir/a.txt", wantLocation: "http://loc.s2.test:9000/dir/a.txt"},
+		{caseName: "forwarded https", host: "s2.example", target: "/loc/a.txt", proto: "https", key: "a.txt", wantLocation: "https://s2.example/loc/a.txt"},
+		{caseName: "forwarded other scheme", host: "s2.example", target: "/loc/a.txt", proto: "ftp", key: "a.txt", wantLocation: "http://s2.example/loc/a.txt"},
+		{caseName: "escaped key", host: "loc.s2.test", target: "/%C3%A9.txt", key: "é.txt", wantLocation: "http://loc.s2.test/%C3%A9.txt"},
+	}
+	for _, tc := range testCases {
+		s.Run(tc.caseName, func() {
+			uploadID := s.initiateUpload("loc", tc.key, nil)
+			part := s.uploadPart("loc", tc.key, uploadID, 1, "x")
+			body, err := xml.Marshal(CompleteMultipartUploadRequest{Parts: []CompletePart{part}})
+			s.Require().NoError(err)
+
+			req := httptest.NewRequest("POST", tc.target+"?uploadId="+url.QueryEscape(uploadID), strings.NewReader(string(body)))
+			req.Host = tc.host
+			if tc.proto != "" {
+				req.Header.Set("X-Forwarded-Proto", tc.proto)
+			}
+			w := httptest.NewRecorder()
+			s.server.S3Handler().ServeHTTP(w, req)
+			s.Require().Equal(http.StatusOK, w.Code, w.Body.String())
+
+			var result CompleteMultipartUploadResult
+			s.Require().NoError(xml.Unmarshal(w.Body.Bytes(), &result))
+			s.Equal(tc.wantLocation, result.Location)
+			s.Equal("loc", result.Bucket)
+			s.Equal(tc.key, result.Key)
+		})
+	}
+}
+
 // Copied ranges and an uploaded part, sent through the router, complete into one object.
 func (s *MultipartTestSuite) TestUploadPartCopyCompletes() {
 	const src = "0123456789abcdefghij"

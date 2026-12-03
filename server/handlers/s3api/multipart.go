@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -319,11 +320,24 @@ func handleCompleteMultipartUpload(s *server.Server, w http.ResponseWriter, r *h
 	_ = s.Multipart.Remove(ctx, uploadID)
 
 	writeXML(w, http.StatusOK, CompleteMultipartUploadResult{
-		Location: "/" + bucketName + "/" + key,
+		Location: objectLocation(r, bucketName, key),
 		Bucket:   bucketName,
 		Key:      key,
 		ETag:     res.ETag,
 	})
+}
+
+// objectLocation is the object's absolute URL in the style the client addressed it, as MinIO answers.
+func objectLocation(r *http.Request, bucket, key string) string {
+	scheme := "http"
+	if p := r.Header.Get("X-Forwarded-Proto"); p == "http" || p == "https" {
+		scheme = p
+	}
+	p := "/" + bucket + "/" + key
+	if server.SignedPath(r) != r.URL.Path {
+		p = "/" + key
+	}
+	return (&url.URL{Scheme: scheme, Host: r.Host, Path: p}).String()
 }
 
 func handleAbortMultipartUpload(s *server.Server, w http.ResponseWriter, r *http.Request) {
