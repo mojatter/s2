@@ -21,13 +21,17 @@ func presignRequest(r *http.Request, accessKey, secretKey string, expires int) {
 
 // presignRequestAt is like presignRequest but uses the supplied time as X-Amz-Date.
 func presignRequestAt(r *http.Request, accessKey, secretKey string, expires int, now time.Time) {
+	presignRequestWith(r, accessKey, secretKey, expires, now, []string{"host"})
+}
+
+// presignRequestWith is like presignRequestAt but signs only signedHeaders.
+func presignRequestWith(r *http.Request, accessKey, secretKey string, expires int, now time.Time, signedHeaders []string) {
 	date := now.Format("20060102")
 	datetime := now.Format("20060102T150405Z")
 	const region, service = "us-east-1", "s3"
 	if r.Host == "" {
 		r.Host = "localhost:9000"
 	}
-	signedHeaders := []string{"host"}
 	scope := date + "/" + region + "/" + service + "/aws4_request"
 
 	q := r.URL.Query()
@@ -54,6 +58,11 @@ func signRequest(r *http.Request, accessKey, secretKey string) {
 
 // signRequestAt adds AWS Signature V4 headers to r signed at the given time.
 func signRequestAt(r *http.Request, accessKey, secretKey string, now time.Time) {
+	signRequestWith(r, accessKey, secretKey, now, []string{"host", "x-amz-content-sha256", "x-amz-date"})
+}
+
+// signRequestWith is like signRequestAt but signs only signedHeaders.
+func signRequestWith(r *http.Request, accessKey, secretKey string, now time.Time, signedHeaders []string) {
 	date := now.Format("20060102")
 	datetime := now.Format("20060102T150405Z")
 	const region, service = "us-east-1", "s3"
@@ -63,8 +72,6 @@ func signRequestAt(r *http.Request, accessKey, secretKey string, now time.Time) 
 	if r.Host == "" {
 		r.Host = "localhost:9000"
 	}
-
-	signedHeaders := []string{"host", "x-amz-content-sha256", "x-amz-date"}
 
 	canonReq := buildCanonicalRequest(r, signedHeaders, r.URL.RawQuery, emptyStringSHA256)
 	scope := date + "/" + region + "/" + service + "/aws4_request"
@@ -120,6 +127,15 @@ func TestSigV4(t *testing.T) {
 			password: "minioadmin",
 			signFunc: func(r *http.Request) {
 				signRequest(r, "wrongkey", "minioadmin")
+			},
+			wantStatus: http.StatusForbidden,
+		},
+		{
+			caseName: "host not signed",
+			user:     "minioadmin",
+			password: "minioadmin",
+			signFunc: func(r *http.Request) {
+				signRequestWith(r, "minioadmin", "minioadmin", time.Now().UTC(), []string{"x-amz-content-sha256", "x-amz-date"})
 			},
 			wantStatus: http.StatusForbidden,
 		},
@@ -241,6 +257,14 @@ func TestSigV4Presigned(t *testing.T) {
 				signRequest(r, user, pass)
 			},
 			wantStatus: http.StatusOK,
+		},
+		{
+			caseName: "host not signed",
+			method:   http.MethodGet,
+			setup: func(r *http.Request) {
+				presignRequestWith(r, user, pass, 300, time.Now().UTC(), []string{"x-amz-date"})
+			},
+			wantStatus: http.StatusForbidden,
 		},
 		{
 			caseName: "extra query parameter included in signature",

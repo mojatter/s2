@@ -524,6 +524,7 @@ S2_SERVER_DOMAINS=s2.example s2-server
 - Entries are host names only, with no scheme, port or wildcard. When several match, the longest wins.
 - Each bucket host must resolve to the server: a wildcard DNS record, or `/etc/hosts` entries or Docker network aliases for local work.
 - On a bucket host the health path is an object key; the health check answers on the domain itself.
+- With authentication on, a signature must cover the `host` header, since on a bucket host it names the bucket; a request or presigned URL that leaves it out answers `403 SignatureDoesNotMatch` on either style. AWS SDKs and the AWS CLI always sign it.
 - CompleteMultipartUpload answers with the object's absolute URL in the style of the request, with the scheme from `X-Forwarded-Proto` when it is `http` or `https`, otherwise `http`.
 - The Web Console is unaffected.
 
