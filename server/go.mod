@@ -9,7 +9,7 @@ require (
 	github.com/aws/smithy-go v1.28.11
 	github.com/chromedp/cdproto v0.160.12
 	github.com/chromedp/chromedp v0.24.1
-	github.com/mojatter/s2 v0.39.0
+	github.com/mojatter/s2 v0.40.0
 	github.com/stretchr/testify v1.12.1
 )
 
