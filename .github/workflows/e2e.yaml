@@ -31,3 +31,41 @@ jobs:
         name: Show s2 logs on failure
         if: failure()
         run: docker compose -f s2test/e2e/docker-compose.yml logs s2 s2-mem s2-vhost
+
+  # Runs the image GoReleaser publishes, which e2e's server/Dockerfile does not build (#604).
+  release-image:
+    runs-on: ubuntu-latest
+    steps:
+      -
+        name: Checkout
+        uses: actions/checkout@v7
+      -
+        # go-version-file would install go.work's exact x.y.0; take its minor and the latest patch.
+        name: Pick Go minor from go.work
+        id: go
+        run: echo "minor=$(awk '/^go [0-9]/ {print $2}' go.work | cut -d. -f1-2)" >> "$GITHUB_OUTPUT"
+      -
+        name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: ${{ steps.go.outputs.minor }}
+          check-latest: true
+      -
+        name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+      -
+        name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+      -
+        name: Build a release snapshot
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          version: ~> v2
+          args: release --snapshot --clean --skip=publish
+        env:
+          DOCKERHUB_USER: local
+          # A prefixed tag such as cmd/s2-server/v* would make an invalid Docker tag.
+          GORELEASER_CURRENT_TAG: v0.0.0
+      -
+        name: Check the image stores data in its volume
+        run: s2test/e2e/release-image.sh local/s2-server:latest-amd64
