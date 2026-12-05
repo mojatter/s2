@@ -8,6 +8,7 @@ ARG TARGETARCH
 COPY --from=init /var/lib/s2 /var/lib/s2
 # Copying /rootfs/ keeps /tmp at 1777, which COPY of /tmp itself would not.
 COPY --from=init /rootfs/ /
+# Built by the s2-server-docker build in .goreleaser.yaml, which sets DefaultRoot to /var/lib/s2.
 COPY ${TARGETOS}/${TARGETARCH}/s2-server /usr/sbin/s2-server
 VOLUME /var/lib/s2
 EXPOSE 9000 9001

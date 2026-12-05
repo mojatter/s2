@@ -25,9 +25,25 @@ builds:
     ignore:
       - goos: windows
         goarch: arm64
+  # Same as s2-server except goos and DefaultRoot: the image defaults its root to the declared volume (#603).
+  - id: s2-server-docker
+    dir: ./cmd/s2-server
+    main: .
+    binary: s2-server
+    env:
+      - CGO_ENABLED=0
+    ldflags:
+      - -s -w -X github.com/mojatter/s2/server.version={{.Version}} -X github.com/mojatter/s2/server.DefaultRoot=/var/lib/s2
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
 
 archives:
-  - formats:
+  - ids:
+      - s2-server
+    formats:
       - tar.gz
     format_overrides:
       - goos: windows
@@ -49,7 +65,7 @@ changelog:
 dockers_v2:
   - id: s2
     ids:
-      - s2-server
+      - s2-server-docker
     dockerfile: server/Dockerfile.goreleaser
     images:
       - "{{ .Env.DOCKERHUB_USER }}/s2-server"
