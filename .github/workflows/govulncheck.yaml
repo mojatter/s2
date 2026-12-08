@@ -10,6 +10,8 @@ on:
       - 'go.sum'
       - '*/go.mod'
       - '*/go.sum'
+      - 'cmd/s2-server/go.mod'
+      - 'cmd/s2-server/go.sum'
       - '.github/workflows/govulncheck.yaml'
 
 jobs:
@@ -41,7 +43,7 @@ jobs:
       -
         name: Run govulncheck (submodules)
         run: |
-          for dir in s3 gcs azblob s2env s2test server; do
+          for dir in s3 gcs azblob s2env server cmd/s2-server; do
             echo "=== govulncheck $dir ==="
             (cd $dir && govulncheck ./...)
           done
