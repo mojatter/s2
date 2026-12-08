@@ -215,12 +215,15 @@ from the moment the step 1 PR merges.
 
 ### CI and releases build with the latest patch of `go.work`'s minor
 
-`tests.yaml` and `release.yaml` take the minor version from `go.work`'s
-`go` directive and set up the latest patch of it (`check-latest: true`).
-`go-version-file: go.work` installed that directive's exact version
-instead: v0.21.3 shipped built with go1.26.0, without the standard-library
-fixes of any 1.26 patch release. Bumping the minor stays a manual step;
-see the `server/Dockerfile` section above.
+`tests.yaml`, `e2e.yaml`, `release.yaml` and `govulncheck.yaml` take the
+minor version from `go.work`'s `go` directive and set up the latest
+patch of it (`check-latest: true`). `go-version-file: go.work` installed
+that directive's exact version instead: v0.21.3 shipped built with
+go1.26.0, without the standard-library fixes of any 1.26 patch release.
+Bumping the minor stays a manual step; `go-eol.yaml` fails, weekly and
+on PRs that touch `go.work` or a Dockerfile, once that minor or a
+Dockerfile's `FROM golang` minor is no longer supported. See the
+`server/Dockerfile` section above.
 
 The patch is whatever is latest when each job runs, so the `tests` and
 `release` jobs of one tag can differ if Go publishes a patch in between;

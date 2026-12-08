@@ -6,10 +6,13 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - 'go.work'
       - 'go.mod'
       - 'go.sum'
       - '*/go.mod'
       - '*/go.sum'
+      - 'cmd/s2-server/go.mod'
+      - 'cmd/s2-server/go.sum'
       - '.github/workflows/govulncheck.yaml'
 
 jobs:
@@ -20,17 +23,15 @@ jobs:
         name: Checkout
         uses: actions/checkout@v7
       -
-        name: Detect highest Go version across modules
-        id: go-version
-        run: |
-          v=$(find . -name go.mod -exec awk '/^go [0-9]/ {print $2}' {} + \
-                | sort -V | tail -1 | cut -d. -f1-2)
-          echo "version=$v" >> "$GITHUB_OUTPUT"
+        # go-version-file would install go.work's exact x.y.0; take its minor and the latest patch.
+        name: Pick Go minor from go.work
+        id: go
+        run: echo "minor=$(awk '/^go [0-9]/ {print $2}' go.work | cut -d. -f1-2)" >> "$GITHUB_OUTPUT"
       -
         name: Set up Go
         uses: actions/setup-go@v7
         with:
-          go-version: ${{ steps.go-version.outputs.version }}
+          go-version: ${{ steps.go.outputs.minor }}
           check-latest: true
       -
         name: Install govulncheck
@@ -41,7 +42,7 @@ jobs:
       -
         name: Run govulncheck (submodules)
         run: |
-          for dir in s3 gcs azblob s2env s2test server; do
+          for dir in s3 gcs azblob s2env server cmd/s2-server; do
             echo "=== govulncheck $dir ==="
             (cd $dir && govulncheck ./...)
           done
