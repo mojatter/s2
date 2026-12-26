@@ -136,7 +136,8 @@ type Storage interface {
 	// The operation is best-effort and not atomic across objects.
 	DeleteRecursive(ctx context.Context, prefix string) error
 	// SignedURL returns a presigned URL for the object identified by opts.
-	// Backends that do not support presigning return an error.
+	// Backends that do not support presigning return an error, except osfs and memfs,
+	// which return Config.SignedURL joined with the name, unsigned and ignoring TTL.
 	SignedURL(ctx context.Context, opts SignedURLOptions) (string, error)
 }
 

@@ -35,6 +35,7 @@ As JSON:
 | `root` | Filesystem path under which objects are stored |
 | `osfs.confined_root` | Keep every path inside `root`, as [Confined root](#confined-root) describes (default `false`) |
 | `osfs.no_sync` | Skip every fsync, as [Skipping fsync](#skipping-fsync) describes (default `false`) |
+| `signed_url` | Base URL that `SignedURL` joins the object name to, as [URLs on osfs and memfs](#urls-on-osfs-and-memfs) describes (default empty) |
 
 Access control is governed by filesystem permissions.
 
@@ -64,7 +65,7 @@ As JSON:
 { "type": "memfs" }
 ```
 
-`memfs` takes no configuration fields.
+`memfs` takes only `signed_url`, as [URLs on osfs and memfs](#urls-on-osfs-and-memfs) describes.
 
 **Production caveats** — `memfs` holds every object body in process memory. It is **not** intended for production workloads:
 
@@ -73,6 +74,10 @@ As JSON:
 - There is no total-memory budget or backpressure across concurrent uploads.
 
 If you need to handle large files, use `osfs` or `s3` instead.
+
+### URLs on osfs and memfs
+
+`SignedURL` on `osfs` and `memfs` signs nothing: it returns `signed_url` joined with the escaped object name, or the escaped name alone when `signed_url` is empty, and ignores `TTL`. The URL never expires and grants no access by itself, so whatever serves `signed_url` decides who can read it; use it for public assets, or for tests that stand in `memfs` for a backend that presigns. Only `GET` is supported, and a missing object returns `s2.ErrNotExist`.
 
 ## S3
 
