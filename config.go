@@ -98,7 +98,7 @@ type Config struct {
 	// If Type is TypeS3, Root is the S3 bucket name. The string following / in the bucket name is treated as a prefix.
 	// If Type is TypeGCS, Root is the GCS bucket name. The string following / is treated as a prefix.
 	Root string `json:"root"`
-	// SignedURL is the presign URL of the storage. This is used for TypeOSFS and TypeMemFS.
+	// SignedURL is the base URL that SignedURL on TypeOSFS and TypeMemFS joins the object name to; the result is unsigned and never expires.
 	SignedURL string `json:"signed_url,omitempty"`
 	// OSFS holds OSFS-specific settings. Only used when Type is TypeOSFS.
 	OSFS *OSFSConfig `json:"osfs,omitempty"`

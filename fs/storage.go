@@ -1514,6 +1514,7 @@ func (s *storage) removeDir(dir, prefix string, changed *[]string) error {
 	return nil
 }
 
+// SignedURL joins Config.SignedURL with the name; nothing is signed and TTL is ignored.
 func (s *storage) SignedURL(_ context.Context, opts s2.SignedURLOptions) (string, error) {
 	if err := validateName(opts.Name); err != nil {
 		return "", err

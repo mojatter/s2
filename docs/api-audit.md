@@ -212,7 +212,7 @@ that every backend's not-found path satisfies
 | `TypeOSFS`, `TypeMemFS`, `TypeS3` | KEEP | |
 | `var Types []Type` | **CHANGE** | Replace with `func KnownTypes() []Type` returning a fresh copy. The mutable package-level slice can be appended to by anyone. |
 | `type S3Config` | DOC | Document that `EndpointURL` overrides the SDK's resolved endpoint and is what enables S3-compatible servers like S2 itself. |
-| `type Config` | DOC | The `SignedURL` field applies to `osfs`/`memfs` only — clarify what it means in each case. |
+| `type Config` | **CHANGE** | The `SignedURL` field applies to `osfs`/`memfs` only and is an unsigned base URL, now documented as such. It sits beside `Root` although only the fs backends read it, and its name says signed; moving and renaming it (for example under a config both fs backends read) waits for the v1.0 API review, keeping `signed_url` readable as an alias. |
 
 ---
 
